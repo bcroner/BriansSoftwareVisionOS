@@ -203,10 +203,9 @@ static void enter(enum phase p, const char *what) {
     transmit();
 }
 
-/* DHCP in BriansSoftwareNet does not expose the netmask, so assume a /24. */
 static void arp_for(uint32_t ip, enum phase p) {
     const bs_net_config_t *c = bs_net_get_config();
-    arp_ip = (ip ^ c->local_ip) >> 8 ? c->gateway_ip : ip;
+    arp_ip = (ip ^ c->local_ip) & c->subnet_mask ? c->gateway_ip : ip;
     enter(p, "Connecting...");
 }
 
@@ -216,6 +215,11 @@ int fetch_start(const struct url *u) {
     target = *u;
     rx_len = rx_truncated = 0;
     if (u->https) { finish(P_FAILED, "This site needs HTTPS, which this system cannot do yet."); return -1; }
+    if (up && !net_is_up()) {               /* the lease ran out, or no router answered at boot */
+        handed_over = 0;
+        bs_net_dhcp_discover();
+        handed_over = 1;
+    }
     if (!net_is_up()) { finish(P_FAILED, "There is no network connection."); return -1; }
     int label = 0;
     for (const char *p = u->host; *p; p++) {
@@ -331,6 +335,11 @@ static void on_tcp(const uint8_t *t, int n) {
     }
 }
 
+static void give_to_library(int n) {
+    pending_len = n;
+    bs_net_poll();
+}
+
 static void on_frame(int n) {
     const bs_net_config_t *c = bs_net_get_config();
     uint32_t type = n >= 14 ? get16(frame + 12) : 0;
@@ -344,14 +353,18 @@ static void on_frame(int n) {
             }
             return;
         }
-        pending_len = n;                    /* requests are answered by the library */
-        bs_net_poll();
+        give_to_library(n);                 /* which answers requests */
         return;
     }
     if (type != 0x0800 || n < 34) return;
     const uint8_t *ip = frame + 14;
     int hl = (ip[0] & 15) * 4, total = (int)get16(ip + 2);
     if (ip[0] >> 4 != 4 || hl < 20 || total > n - 14 || total < hl) return;
+    if (ip[9] == 17 && total >= hl + 8 && get16(ip + hl + 2) == 68) {       /* lease renewal */
+        give_to_library(n);
+        return;
+    }
+    if (get32(ip + 16) != c->local_ip || (get16(ip + 6) & 0x3fff)) return;  /* fragments */
     uint32_t dst = get32(ip + 16), broadcast = c->local_ip | 0xff;
     if (dst != c->local_ip && dst != 0xffffffffu && dst != broadcast) return;
     if (get16(ip + 6) & 0x3fff) return;                                     /* fragments */
@@ -381,6 +394,7 @@ void net_poll(void) {
     if (!up) return;
     int n;
     for (int budget = 32; budget && (n = virtio_net_recv(frame, sizeof frame)) > 0; budget--) on_frame(n);
+    bs_net_poll();                          /* with nothing pending, renews the lease */
 
     if (fetch_status(0) != FETCH_BUSY) return;
     uint64_t now = time_ms();

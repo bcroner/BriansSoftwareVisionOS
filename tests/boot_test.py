@@ -299,6 +299,23 @@ def test_dns_and_bad_network():
         assert not net.bad, set(net.bad)
 
 
+def test_address_lease():
+    net = FakeNet(b"HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<p>hi</p>", lease=6)
+    with VM(*net.args(), display=False, net=False) as vm:
+        vm.wait(r"DHCP bound IP", 90)
+        vm.wait(READY)
+        time.sleep(10)                      # well past the first lease
+        assert net.renewals >= 2, "the lease was not renewed"
+        browse(vm, "site.test")
+        vm.wait(r"\[web\] 200 http://site\.test/")
+        net.silent = True                   # the router goes away until the lease ends
+        vm.wait(r"DHCP lease expired", 20)
+        net.silent = False
+        browse(vm, "site.test")             # asks for a new address first
+        vm.wait(r"\[web\] 200 http://site\.test/")
+        assert not net.bad, set(net.bad)
+
+
 # --- Storage ---------------------------------------------------------------
 
 def blank_disk(content=b""):
