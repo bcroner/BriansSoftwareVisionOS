@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BV_VERSION "0.2.0"
+#define BV_VERSION "0.3.0"
 
 #define RAM_BASE 0x40000000ULL
 #define RAM_SIZE 0x08000000ULL          /* the OS uses 128 MiB */

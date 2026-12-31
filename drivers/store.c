@@ -45,8 +45,11 @@ static int transfer(int write, uint64_t sector) {
     return req_status == 0 ? 0 : -1;
 }
 
+#define SIZE_FIRST (offsetof(struct saved, note) + NOTE_MAX)    /* what 0.2.0 saved */
+
+/* Covers the generation, the size and as much data as the save says it has. */
 static uint32_t slot_sum(const struct slot *s) {
-    return fnv1a(&s->generation, sizeof *s - offsetof(struct slot, generation));
+    return fnv1a(&s->generation, offsetof(struct slot, data) - offsetof(struct slot, generation) + s->size);
 }
 
 static void defaults(void) {
@@ -72,13 +75,14 @@ enum store_state store_init(void) {
             for (uint32_t b = 0; b < sizeof buf.raw; b++) if (buf.raw[b]) { foreign = 1; break; }
             continue;
         }
-        if (s->size != sizeof saved || s->checksum != slot_sum(s) || s->data.note_len > NOTE_MAX) {
+        if (s->size < SIZE_FIRST || s->size > sizeof saved || s->checksum != slot_sum(s) || s->data.note_len > NOTE_MAX) {
             uart_puts("[store] skipped a damaged save\n");
             continue;
         }
         if (!found || s->generation > generation) {
             generation = s->generation;
-            saved = s->data;
+            defaults();
+            memcpy(&saved, &s->data, s->size);
             found = 1;
         }
     }

@@ -5,6 +5,7 @@ kernel/    boot, exception vectors, MMU, timer interrupt, power off, main loop
 drivers/   virtio transport, keyboard/tablet/mouse, ramfb display, saved state on disk
 net/       non-blocking DNS + TCP + HTTP client, URL and HTML handling
 ui/        3D compositor, environments, window shell, apps
+link/      the messages exchanged with BriansSoftwareWatchOS
 lib/       string, formatting, date and maths helpers
 deps/      BriansSoftwareNet: virtio-net driver, DHCP, ARP replies
 ```
@@ -39,6 +40,12 @@ angle from straight ahead according to the immersion level.
 busy-wait, so `net/netstack.c` does those itself as a state machine that never
 blocks: one connection at a time, in-order data only, retransmission with
 back-off, and up to 256 KiB per page.
+
+**Watch.** `link/` is shared with BriansSoftwareWatchOS and must be the same in
+both repositories; `make watch-test` checks that. It turns UDP port 5558 into
+two streams of events, each delivered once and in order, plus a state that each
+side repeats every second. The watch always speaks first, so the two can sit
+behind separate NATs, as two QEMU machines do. `ui/watch.c` lists the messages.
 
 **Saved state.** Settings and the note are written to the first 16 KiB of a
 virtio-blk disk, alternating between two checksummed slots. A disk that holds

@@ -15,7 +15,8 @@ class VM:
         if display:
             cmd += ["-device", "ramfb", "-device", "virtio-keyboard-device", "-device", "virtio-tablet-device"]
         if net:
-            cmd += ["-netdev", "user,id=net0", "-device", "virtio-net-device,netdev=net0"]
+            forward = f",hostfwd={net}" if isinstance(net, str) else ""
+            cmd += ["-netdev", "user,id=net0" + forward, "-device", "virtio-net-device,netdev=net0"]
         if disk:
             cmd += ["-drive", f"file={disk},format=raw,if=none,id=d0", "-device", "virtio-blk-device,drive=d0"]
         self.proc = subprocess.Popen(cmd + list(extra), stdin=subprocess.PIPE, stdout=subprocess.PIPE,

@@ -13,17 +13,17 @@ CC := $(CROSS)gcc
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-builtin -fno-common \
 	-fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
 	-fno-strict-aliasing -mcpu=cortex-a53 -mno-outline-atomics \
-	-Ikernel -Idrivers -Inet -Iui -Ilib -I$(NET)/include
+	-Ikernel -Idrivers -Inet -Iui -Ilib -Ilink -I$(NET)/include
 LDFLAGS := -nostdlib -static -no-pie -T kernel/linker.ld \
 	-Wl,--build-id=none -Wl,-z,max-page-size=4096
 
 SRC := kernel/boot.S kernel/vectors.S kernel/exception.c kernel/mmu.c kernel/kernel.c \
-	$(wildcard drivers/*.c net/*.c ui/*.c lib/*.c) assets/font.S \
+	$(wildcard drivers/*.c net/*.c ui/*.c lib/*.c) link/bs_link.c assets/font.S \
 	$(NET)/drivers/virtio_net.c $(NET)/src/bs_net.c
 OBJ := $(patsubst %,$(BUILD)/obj/%.o,$(notdir $(SRC)))
 VPATH := $(sort $(dir $(SRC)))
 
-.PHONY: all run test unit boot-test clean
+.PHONY: all run test unit boot-test watch-test clean
 all: $(BUILD)/bvisionos.bin
 
 $(NET)/src/bs_net.c:
@@ -58,9 +58,15 @@ unit: | $(BUILD)/obj
 	$(HOST_CC) -std=gnu11 -g -Wall -Wextra -fsanitize=address,undefined -DBV_HOST_TEST \
 		-Ilib -Inet -Iui tests/unit_tests.c lib/klib.c net/http.c ui/scene.c -lm -o $(BUILD)/unit_tests
 	$(BUILD)/unit_tests
+	$(HOST_CC) -g -Wall -Wextra -fsanitize=address,undefined \
+		link/test_bs_link.c link/bs_link.c -o $(BUILD)/link_tests
+	$(BUILD)/link_tests
 
 boot-test: all
 	python3 tests/boot_test.py
+
+watch-test: all
+	python3 tests/watch_test.py
 
 test: unit boot-test
 
