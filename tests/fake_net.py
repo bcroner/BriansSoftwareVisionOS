@@ -20,8 +20,9 @@ def csum(b):
 
 
 class FakeNet:
-    def __init__(self, body, drop=0.0, names=("site.test",), seed=1):
+    def __init__(self, body, drop=0.0, names=("site.test",), seed=1, lease=None):
         self.body, self.drop, self.names = body, drop, names
+        self.lease, self.renewals, self.silent = lease, 0, False
         self.rng = random.Random(seed)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
@@ -59,6 +60,8 @@ class FakeNet:
     def run(self):
         while True:
             f = self.sock.recv(4096)
+            if self.silent:
+                continue
             if self.lossy and self.rng.random() < self.drop:
                 self.lost += 1
                 continue
@@ -83,6 +86,10 @@ class FakeNet:
         if dp == 67:
             offer = b"\5" if b"\x35\x01\x03" in q[240:] else b"\2"
             r = b"\2\1\6\0" + q[4:8] + bytes(8) + GUEST + IP + bytes(4) + q[28:44] + bytes(192) + b"\x63\x82\x53\x63"
+            if any(q[12:16]):               # a client that already has an address
+                self.renewals += 1
+            if self.lease:
+                r += b"\x33\4" + struct.pack(">I", self.lease)
             r += b"\x35\1" + offer + b"\x36\4" + IP + b"\1\4\xff\xff\xff\0\3\4" + IP + b"\6\4" + DNS + b"\xff"
             self.udp(b"\xff" * 6, IP, b"\xff" * 4, 67, 68, r + bytes(300 - len(r)) if len(r) < 300 else r)
         elif dp == 53 and ip[16:20] == DNS:
