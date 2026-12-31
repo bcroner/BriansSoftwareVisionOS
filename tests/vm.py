@@ -119,13 +119,15 @@ class VM:
 
     def settle(self, timeout=60):
         """Wait until the picture stops changing, and return it."""
-        last, end = None, time.time() + timeout
+        # Opening a window can hold the picture still for 1.5 s on a busy machine.
+        last, since, end = None, 0, time.time() + timeout
         while time.time() < end:
             now = self.screenshot()
-            if now == last:
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since > 2.5:
                 return now
-            last = now
-            time.sleep(0.8)
+            time.sleep(0.25)
         raise AssertionError("the picture never settled")
 
     def exited(self, timeout=20):
