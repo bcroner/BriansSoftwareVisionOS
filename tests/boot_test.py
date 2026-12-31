@@ -299,6 +299,17 @@ def test_dns_and_bad_network():
         assert not net.bad, set(net.bad)
 
 
+def test_outage_during_a_page():
+    page = "<title>Long</title>" + "word " * 8000
+    net = FakeNet(f"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n{page}".encode())
+    net.outage_at = 20000
+    with VM(*net.args(), display=False, net=False) as vm:
+        vm.wait(READY, 90)
+        browse(vm, "site.test")
+        vm.wait(rf"\[web\] 200 http://site\.test/ \({len(page)} bytes\)", 40)
+        assert net.outage_until, "there was no outage"
+
+
 def test_watch_found_by_broadcast():
     """On a real network a watch has no gateway to go through: it calls out to everyone."""
     net = FakeNet(b"")

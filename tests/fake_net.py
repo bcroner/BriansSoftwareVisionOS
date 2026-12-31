@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A hostile little network for the OS: one machine that is router, DHCP server,
 DNS server and web server, and that loses, repeats and reorders packets."""
-import random, socket, struct, threading
+import random, socket, struct, threading, time
 
 MAC = bytes.fromhex("525500000001")
 IP = bytes([10, 0, 2, 2])
@@ -30,6 +30,7 @@ class FakeNet:
         probe.bind(("127.0.0.1", 0))
         self.guest_port = probe.getsockname()[1]
         probe.close()
+        self.outage_at, self.outage_until = None, 0     # lose everything for a second, once
         self.conns, self.bad, self.lossy, self.lost = {}, [], False, 0
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -39,6 +40,9 @@ class FakeNet:
                 "-device", "virtio-net-device,netdev=net0"]
 
     def send(self, frame):
+        if time.time() < self.outage_until:
+            self.lost += 1
+            return
         if self.lossy and self.rng.random() < self.drop:
             self.lost += 1
             return
@@ -58,9 +62,14 @@ class FakeNet:
         self.ip(mac, src, dst, 17, struct.pack(">HHHH", sp, dp, 8 + len(data), 0) + data)
 
     def run(self):
+        self.sock.settimeout(0.1)
         while True:
-            f = self.sock.recv(4096)
-            if self.silent:
+            self.resend()
+            try:
+                f = self.sock.recv(4096)
+            except TimeoutError:
+                continue
+            if self.silent or time.time() < self.outage_until:
                 continue
             if self.lossy and self.rng.random() < self.drop:
                 self.lost += 1
@@ -121,7 +130,7 @@ class FakeNet:
         flags, data = t[13], t[(t[12] >> 4) * 4:]
         if flags & 2:
             # a sequence number that wraps during the transfer
-            c = self.conns.setdefault(sp, {"mac": mac, "port": sp, "iss": 0xFFFFF000, "ack": seq + 1, "req": b"", "una": 0, "open": True})
+            c = self.conns.setdefault(sp, {"mac": mac, "port": sp, "iss": 0xFFFFF000, "ack": seq + 1, "req": b"", "una": 0, "open": True, "tries": 0})
             self.seg(c, 0x12, c["iss"])
             return
         c = self.conns.get(sp)
@@ -139,6 +148,19 @@ class FakeNet:
         if c["una"] > len(self.body):
             c["open"] = False
             return
+        if self.outage_at is not None and c["una"] >= self.outage_at:
+            self.outage_at, self.outage_until = None, time.time() + 1
+        self.push(c)
+
+    def resend(self):
+        """What any real server does when nothing has been acknowledged for a while."""
+        for c in self.conns.values():
+            if c["open"] and c.get("pushed") and time.time() - c["pushed"] > 0.4 and c["tries"] < 40:
+                c["tries"] += 1
+                self.push(c)
+
+    def push(self, c):
+        c["pushed"] = time.time()
         # go-back-N: every ACK (re)sends the next few segments, in a jumbled order
         window = []
         for i in range(4):
