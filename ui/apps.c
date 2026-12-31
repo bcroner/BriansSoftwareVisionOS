@@ -7,6 +7,7 @@
 #include "klib.h"
 #include "netstack.h"
 #include "store.h"
+#include "watch.h"
 
 #define LEFT 32
 #define TOP (BAR_H + 14)
@@ -35,29 +36,31 @@ static int clock_tick(void) {
 static void home_draw(struct ui *u) {
     static const char *const about[APP_COUNT] = {
         "", "Read pages over HTTP", "Pictures with real depth", "Choose what surrounds you",
-        "Write something down", "Display, network, power"
+        "Write something down", "Heart rate, messages, timer", "Display, network, power"
     };
-    static const uint32_t tint[APP_COUNT] = { 0, 0xff4fb3a5, 0xffe0765a, 0xff7c8be0, 0xffe3b341, 0xff8fa3b5 };
+    static const uint32_t tint[APP_COUNT] = { 0, 0xff4fb3a5, 0xffe0765a, 0xff7c8be0, 0xffe3b341, 0xffc98bd0, 0xff8fa3b5 };
     static const char *const month[] = { "January", "February", "March", "April", "May", "June", "July",
                                          "August", "September", "October", "November", "December" };
     int y, mo, d, h, mi;
     char t[64];
-    utc_from_unix(unix_time(), &y, &mo, &d, &h, &mi);
+    /* The watch knows the time zone; until one has said, this is UTC. */
+    utc_from_unix(unix_time() + (uint32_t)(saved.zone_minutes * 60), &y, &mo, &d, &h, &mi);
     kfmt(t, sizeof t, "%02d:%02d", h, mi);
     int x = gfx_text(u->s, F_HUGE, LEFT, TOP, t, C_TEXT);
-    gfx_text(u->s, F_BODY, x + 12, TOP + 24, "UTC", C_DIM);
+    if (!saved.zone_known) gfx_text(u->s, F_BODY, x + 12, TOP + 24, "UTC", C_DIM);
     kfmt(t, sizeof t, "%d %s %d", d, month[mo - 1], y);
     gfx_text(u->s, F_BODY, WIN_W - LEFT - gfx_width(F_BODY, t), TOP + 24, t, C_DIM);
 
     for (int i = APP_WEB; i < APP_COUNT; i++) {
-        struct rect r = { LEFT, TOP + 72 + (i - 1) * 72, WIN_W - 2 * LEFT, 62 };
+        struct rect r = { LEFT, TOP + 66 + (i - 1) * 61, WIN_W - 2 * LEFT, 54 };
         int z = ui_zone(u, r);
+        ui_label(u, z, apps[i].name);
         gfx_rrect(u->s, r, 14, z ? C_HOT : C_RAISED);
-        gfx_rrect(u->s, (struct rect){ r.x + 14, r.y + 14, 34, 34 }, 17, tint[i]);
+        gfx_rrect(u->s, (struct rect){ r.x + 14, r.y + 10, 34, 34 }, 17, tint[i]);
         char initial[2] = { apps[i].name[0], 0 };
-        gfx_text(u->s, F_BOLD, r.x + 31 - gfx_width(F_BOLD, initial) / 2, r.y + 20, initial, C_INK);
-        gfx_text(u->s, F_TITLE, r.x + 64, r.y + 15, apps[i].name, C_TEXT);
-        gfx_text(u->s, F_BODY, r.x + r.w - 20 - gfx_width(F_BODY, about[i]), r.y + 20, about[i], C_DIM);
+        gfx_text(u->s, F_BOLD, r.x + 31 - gfx_width(F_BOLD, initial) / 2, r.y + 16, initial, C_INK);
+        gfx_text(u->s, F_TITLE, r.x + 64, r.y + 11, apps[i].name, C_TEXT);
+        gfx_text(u->s, F_BODY, r.x + r.w - 20 - gfx_width(F_BODY, about[i]), r.y + 16, about[i], C_DIM);
         if (z & ZONE_PINCHED) shell_open((enum app_id)i);
     }
 }
@@ -96,6 +99,7 @@ static void environments_draw(struct ui *u) {
         struct rect r = { LEFT + (i & 1) * (THUMB_W + 20), TOP + (i / 2) * (THUMB_H + 56), THUMB_W, THUMB_H };
         struct rect whole = { r.x, r.y, r.w, r.h + 36 };
         int z = ui_zone(u, whole), on = (int)saved.environment == i;
+        ui_label(u, z, env_names[i]);
         if (z || on) gfx_rrect(u->s, (struct rect){ r.x - 4, r.y - 4, r.w + 8, r.h + 8 }, 6, on ? C_ACCENT : C_TEXT);
         for (int y = 0; y < r.h; y++)
             memcpy(u->s->px + (r.y + y) * u->s->w + r.x, thumb + (i * THUMB_H + y) * THUMB_W, THUMB_W * 4);
@@ -192,6 +196,7 @@ static void notes_draw(struct ui *u) {
     struct rect paper = { LEFT, TOP, WIN_W - 2 * LEFT, NOTE_ROWS * NOTE_LINE + 24 };
     if (note_caret < 0 || note_caret > (int)saved.note_len) note_caret = (int)saved.note_len;
     int z = ui_zone(u, paper);
+    ui_label(u, z, "Note");
     gfx_rrect(u->s, paper, 12, note_editing ? C_ACCENT : z ? C_HOT : C_RAISED);
     gfx_rrect(u->s, (struct rect){ paper.x + 2, paper.y + 2, paper.w - 4, paper.h - 4 }, 11, C_FIELD);
 
@@ -265,5 +270,6 @@ const struct app apps[APP_COUNT] = {
     [APP_PHOTOS]       = { "Photos", photos_draw, 0, 0, 0, 0 },
     [APP_ENVIRONMENTS] = { "Environments", environments_draw, 0, 0, 0, 0 },
     [APP_NOTES]        = { "Notes", notes_draw, note_key, note_typing, note_dial, 0 },
+    [APP_WATCH]        = { "Watch", watch_draw, watch_key, watch_typing, 0, watch_tick },
     [APP_SETTINGS]     = { "Settings", settings_draw, 0, 0, 0, 0 },
 };

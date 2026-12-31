@@ -7,6 +7,7 @@
 #include "klib.h"
 #include "store.h"
 #include "uart.h"
+#include "watch.h"
 
 #define HALF_IPD 0.0315f                    /* 63 mm between the eyes */
 #define WIN_DIST 1.6f
@@ -38,6 +39,14 @@ static int gaze_win = -1;                   /* window under the gaze */
 static struct vec3 gaze_point;
 static enum { DRAG_NONE, DRAG_WINDOW, DRAG_HEAD } drag;
 static int drag_win;
+
+static char label[44];                      /* the control under the gaze */
+static int label_win = -1;
+
+#define BANNER_W 620
+#define BANNER_H 84
+static struct surface banner;
+static uint64_t banner_until;
 static float drag_yaw, drag_pitch, last_x, last_y;
 
 /* ---- Views -------------------------------------------------------------- */
@@ -135,9 +144,18 @@ int ui_zone(struct ui *u, struct rect r) {
     return ZONE_HOT | ZONE_PINCHED;
 }
 
+void ui_label(struct ui *u, int zone, const char *name) {
+    if (!zone) return;
+    int n = 0;
+    for (; name[n] && n < (int)sizeof label - 1; n++) label[n] = name[n] == '|' ? '/' : name[n];
+    label[n] = 0;
+    label_win = (int)((struct window *)((char *)u - offsetof(struct window, ui)) - win);
+}
+
 int ui_button(struct ui *u, struct rect r, const char *label, int primary) {
     int z = ui_zone(u, r);
     gfx_rrect(u->s, r, 10, primary ? (z ? 0xffffcb85 : C_ACCENT) : z ? C_HOT : C_RAISED);
+    ui_label(u, z, label);
     int w = gfx_width(F_BOLD, label);
     gfx_text(u->s, F_BOLD, r.x + (r.w - w) / 2, r.y + (r.h - gfx_height(F_BOLD)) / 2, label, primary ? C_INK : C_TEXT);
     return z & ZONE_PINCHED;
@@ -173,6 +191,7 @@ static void draw_window(int id) {
         int pinch = u->pinch;
         w->dirty = 0;
         u->nzones = 0;
+        if (label_win == id) { label[0] = 0; label_win = -1; }
         gfx_clip((struct rect){ 0, 0, 0, 0 });
         gfx_clear(u->s);
         int on = id == active;
@@ -183,6 +202,7 @@ static void draw_window(int id) {
         /* grip */
         for (int i = 0; i < 3; i++) gfx_rrect(u->s, (struct rect){ WIN_W / 2 - 14 + i * 12, 22, 5, 5 }, 2, C_DIM);
         int z = ui_zone(u, close_box);
+        ui_label(u, z, "Close");
         if (z) gfx_rrect(u->s, close_box, 16, C_HOT);
         gfx_text(u->s, F_BOLD, close_box.x + 11, close_box.y + 4, "x", z ? C_TEXT : C_DIM);
         if (z & ZONE_PINCHED) { close_window(id); return; }
@@ -296,6 +316,31 @@ void shell_shutdown(void) {
     system_off();
 }
 
+/* ---- The watch ---------------------------------------------------------- */
+
+void shell_banner(const char *title, const char *body) {
+    struct rect all = { 0, 0, BANNER_W, BANNER_H }, in = { 2, 2, BANNER_W - 4, BANNER_H - 4 };
+    uart_puts("[shell] banner: ");
+    uart_puts(title);
+    uart_puts("\n");
+    if (!have_display) return;
+    gfx_clip((struct rect){ 0, 0, 0, 0 });
+    gfx_clear(&banner);
+    gfx_rrect(&banner, all, 22, C_ACCENT);
+    gfx_rrect(&banner, in, 20, 0xff121a24);
+    gfx_clip((struct rect){ 24, 0, BANNER_W - 48, BANNER_H });
+    gfx_text(&banner, F_BOLD, 24, 14, title, C_ACCENT);
+    gfx_text(&banner, F_BODY, 24, 43, body, C_TEXT);
+    gfx_clip((struct rect){ 0, 0, 0, 0 });
+    banner_until = time_ms() + 5000;
+    frame_dirty = 1;
+}
+
+void shell_looking_at(const char **window, const char **control) {
+    *window = active >= 0 ? apps[active].name : "";
+    *control = label_win >= 0 && win[label_win].open && gaze_win == label_win ? label : "";
+}
+
 static void step_zone(int dir) {
     if (active < 0) { shell_open(APP_HOME); return; }
     struct window *w = &win[active];
@@ -342,6 +387,12 @@ static void pinch_down(void) {
     }
     w->ui.pinch = 1;
     w->dirty = 1;
+}
+
+static void pinch_once(void) {
+    pinch_down();
+    drag = DRAG_NONE;
+    if (gaze_win >= 0 && win[gaze_win].dirty) draw_window(gaze_win);
 }
 
 static void gaze_moved(void) {
@@ -407,9 +458,7 @@ static void key(int k) {
     case '\t': case 's': case 'j': step_zone(1); break;
     case 'w': case 'k': step_zone(-1); break;
     case '\r':
-        pinch_down();
-        drag = DRAG_NONE;
-        if (gaze_win >= 0 && win[gaze_win].dirty) draw_window(gaze_win);
+        pinch_once();
         break;
     case ' ': shell_set_immersion(saved.immersion ? 0 : 100); break;
     case '-': shell_set_immersion((int)saved.immersion - 10); break;
@@ -454,6 +503,23 @@ void shell_event(const struct input_event *ev) {
     }
 }
 
+void shell_remote(const char *k) {
+    if (!strcmp(k, "NEXT")) step_zone(1);
+    else if (!strcmp(k, "PREV")) step_zone(-1);
+    else if (!strcmp(k, "PINCH")) { if (drag == DRAG_NONE) pinch_once(); }
+    else if (!strcmp(k, "LEFT")) turn(DEG(-10), 0);
+    else if (!strcmp(k, "RIGHT")) turn(DEG(10), 0);
+    else if (!strcmp(k, "HOME")) shell_open(APP_HOME);
+    else if (!strcmp(k, "CENTER")) shell_recenter();
+    else if (!strcmp(k, "MORE")) shell_set_immersion((int)saved.immersion + 10);
+    else if (!strcmp(k, "LESS")) shell_set_immersion((int)saved.immersion - 10);
+    else if (!strcmp(k, "UP") || !strcmp(k, "DOWN")) {
+        if (active < 0 || !apps[active].dial) return;
+        apps[active].dial(k[0] == 'U' ? 2 : -2);
+        win[active].dirty = 1;
+    }
+}
+
 /* ---- Frames ------------------------------------------------------------- */
 
 static void draw_photo_depth(const struct view *v, const struct window *w) {
@@ -487,6 +553,13 @@ static void draw_eye(int eye) {
         if (order[i] == APP_PHOTOS) draw_photo_depth(&v, w);
         draw_quad(&v, &w->quad, &w->tex, 0);
     }
+    if (banner_until) {
+        /* It moves with the head, in the strip above a window straight ahead. */
+        struct vec3 c = v3_add(head, v3_add(v3_mul(v.fwd, 1.4f), v3_mul(v.up, 0.565f)));
+        struct quad q = { c, v3_mul(v.right, BANNER_W * 0.42f / PX_PER_M), v3_mul(v.up, BANNER_H * 0.42f / PX_PER_M) };
+        struct texture t = { banner, { 0, 0, 0 } };
+        draw_quad(&v, &q, &t, 0);
+    }
     if (gaze_shown) draw_dot(&v, gaze_point, drag != DRAG_NONE ? 5 : 7, gaze_win >= 0 ? 0xffb454 : 0xffffff, drag != DRAG_NONE);
 }
 
@@ -501,6 +574,7 @@ void shell_init(void) {
         t->full = (struct surface){ kalloc(WIN_W * WIN_H * 4), WIN_W, WIN_H };
         t->half = (struct surface){ kalloc(WIN_W * WIN_H), WIN_W / 2, WIN_H / 2 };
     }
+    banner = (struct surface){ kalloc(BANNER_W * BANNER_H * 4), BANNER_W, BANNER_H };
     gaze_x = DISPLAY_W / 2;
     gaze_y = DISPLAY_H / 2;
     shell_open(APP_HOME);
@@ -519,6 +593,7 @@ void shell_tick(void) {
     }
     for (int i = 0; i < APP_COUNT; i++)
         if (win[i].open && apps[i].tick && apps[i].tick()) win[i].dirty = 1;
+    if (banner_until && time_ms() > banner_until) { banner_until = 0; frame_dirty = 1; }
     if (have_display && env_work(18)) frame_dirty = 1;
 
     update_gaze();

@@ -33,8 +33,10 @@ struct ui {
 enum { ZONE_HOT = 1, ZONE_PINCHED = 2 };
 int ui_zone(struct ui *u, struct rect r);
 int ui_button(struct ui *u, struct rect r, const char *label, int primary);
+/* Name a control for the watch. zone is what ui_zone() returned for it. */
+void ui_label(struct ui *u, int zone, const char *name);
 
-enum app_id { APP_HOME, APP_WEB, APP_PHOTOS, APP_ENVIRONMENTS, APP_NOTES, APP_SETTINGS, APP_COUNT };
+enum app_id { APP_HOME, APP_WEB, APP_PHOTOS, APP_ENVIRONMENTS, APP_NOTES, APP_WATCH, APP_SETTINGS, APP_COUNT };
 
 struct app {
     const char *name;
@@ -57,6 +59,9 @@ void shell_set_immersion(int percent);
 void shell_toggle_stereo(void);
 void shell_recenter(void);
 void shell_shutdown(void);
+void shell_banner(const char *title, const char *body);     /* shown for a few seconds */
+void shell_remote(const char *press);       /* from the watch */
+void shell_looking_at(const char **window, const char **control);   /* "" if nothing */
 
 /* Photos: the scene shown behind the window opening. */
 #define PHOTO_LAYERS 3

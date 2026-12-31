@@ -127,7 +127,7 @@ def test_picture_gaze_and_windows():
         assert len({home[i:i + 3] for i in range(0, len(home), 303)}) > 200, "the picture looks blank"
         shot(vm, "home")
 
-        vm.pinch(500, 408)                  # the Environments row
+        vm.pinch(500, 370)                  # the Environments row
         vm.wait(r"open Environments")
         vm.settle()
         shot(vm, "environments")
@@ -356,6 +356,24 @@ def test_notes_survive_a_restart():
     with VM(disk=disk) as vm:
         vm.wait(r"skipped a damaged save")
         vm.wait(r"settings and notes restored")
+
+
+def test_older_saves_are_read():
+    """A 0.2.0 disk, whose saves end right after the note."""
+    data = b"".join(n.to_bytes(4, "little") for n in (2, 40, 0, 5)) + b"older".ljust(4000, b"\0")
+    summed = (7).to_bytes(4, "little") + len(data).to_bytes(4, "little") + data
+    h = 2166136261
+    for b in summed:
+        h = (h ^ b) * 16777619 & 0xFFFFFFFF
+    disk = blank_disk(b"BVS1" + h.to_bytes(4, "little") + summed)
+    with VM(disk=disk) as vm:
+        vm.wait(r"settings and notes restored")
+        vm.wait(r"\[env\] ready: Ocean Morning", 120)
+        vm.serial("5")
+        time.sleep(0.5)
+        vm.serial("+")
+        vm.wait(r"\[store\] saved")
+    assert note_in(disk) == b"older+"
 
 
 def test_foreign_disk_is_left_alone():
