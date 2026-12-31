@@ -5,7 +5,7 @@ Name tests on the command line to run only those."""
 import http.server, os, sys, tempfile, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fake_net import FakeNet
+from fake_net import GUEST, IP, FakeNet
 from vm import VM
 
 READY = r"\[boot\] ready"
@@ -297,6 +297,23 @@ def test_dns_and_bad_network():
             vm.wait(rf"\[web\] 200 http://site\.test/ \({len(page)} bytes\)", 90)
         assert net.lost > 10, "the test network lost nothing"
         assert not net.bad, set(net.bad)
+
+
+def test_watch_found_by_broadcast():
+    """On a real network a watch has no gateway to go through: it calls out to everyone."""
+    net = FakeNet(b"")
+    with VM(*net.args(), display=False, net=False) as vm:
+        vm.wait(READY, 90)
+        for i, to in enumerate((b"\xff" * 4, bytes([10, 0, 2, 255]), GUEST)):
+            net.others.clear()
+            net.udp(b"\xff" * 6, IP, to, 5559, 5558, b"BSL1|W|abcd1234|%d|0|0|0|A|" % (100 + i))
+            time.sleep(0.5)
+            assert any(sp == 5558 and dp == 5559 and dst == IP and b"BSL1|V|abcd1234|" in data
+                       for sp, dp, dst, data in net.others), f"no answer to a call to {list(to)}"
+        net.others.clear()                  # not ours
+        net.udp(b"\xff" * 6, IP, bytes([10, 0, 9, 255]), 5559, 5558, b"BSL1|W|abcd1234|200|0|0|0|A|")
+        time.sleep(0.5)
+        assert not any(b"|200|" in data for *_, data in net.others)
 
 
 def test_address_lease():

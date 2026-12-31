@@ -364,8 +364,7 @@ static void on_frame(int n) {
         give_to_library(n);
         return;
     }
-    if (get32(ip + 16) != c->local_ip || (get16(ip + 6) & 0x3fff)) return;  /* fragments */
-    uint32_t dst = get32(ip + 16), broadcast = c->local_ip | 0xff;
+    uint32_t dst = get32(ip + 16), broadcast = c->local_ip | ~c->subnet_mask;
     if (dst != c->local_ip && dst != 0xffffffffu && dst != broadcast) return;
     if (get16(ip + 6) & 0x3fff) return;                                     /* fragments */
     if (fold(sum16(0, ip, hl))) return;
@@ -404,7 +403,7 @@ void net_poll(void) {
                                                               : "The site took too long to answer.");
     } else if (now >= retry_at) {
         transmit();
-        retry_ms *= 2;
+        if (retry_ms < 2000) retry_ms *= 2;     /* few, slow tries lose to a bad network */
         retry_at = now + retry_ms;
     }
 }
