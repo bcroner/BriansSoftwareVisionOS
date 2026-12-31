@@ -11,6 +11,10 @@ struct saved {
     uint32_t environment, immersion, stereo;
     uint32_t note_len;
     char note[NOTE_MAX];
+    /* Only ever add at the end: older, shorter saves are still read. */
+    uint32_t watch_id;                      /* the paired watch, or 0 */
+    int32_t zone_minutes;                   /* east of UTC, as told by the watch */
+    uint32_t zone_known;
 };
 extern struct saved saved;
 

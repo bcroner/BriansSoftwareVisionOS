@@ -169,6 +169,9 @@ static void draw_page(struct ui *u) {
                 /* links are only pinchable where they are visible */
                 int ty = y > VIEW_Y ? y : VIEW_Y, by = i_clamp(y + 25, VIEW_Y, VIEW_Y + VIEW_H);
                 int z = by > ty ? ui_zone(u, (struct rect){ x - 2, ty, w + 4, by - ty }) : 0;
+                char name[44];
+                str_copy(name, doc->text + a, (size_t)i_clamp(b - a + 1, 1, (int)sizeof name));
+                ui_label(u, z, name);
                 if (z) gfx_rrect(u->s, (struct rect){ x - 3, y, w + 6, 25 }, 5, C_HOT);
                 gfx_rrect(u->s, (struct rect){ x, y + 22, w, 1 }, 0, C_ACCENT);
                 if (z & ZONE_PINCHED) chosen = attr - ATTR_LINK;
@@ -217,6 +220,7 @@ void web_draw(struct ui *u) {
         else if (!loading) { have_page = 0; notice[0] = field[0] = 0; }
     }
     int z = ui_zone(u, bar);
+    ui_label(u, z, "Address");
     if (z & ZONE_PINCHED) { typing = 1; replace_all = field[0] != 0; }
     gfx_rrect(u->s, bar, 10, typing ? C_ACCENT : z ? C_HOT : C_RAISED);
     gfx_rrect(u->s, (struct rect){ bar.x + 2, bar.y + 2, bar.w - 4, bar.h - 4 }, 9, C_FIELD);

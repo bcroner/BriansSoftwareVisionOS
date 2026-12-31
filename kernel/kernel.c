@@ -5,6 +5,7 @@
 #include "shell.h"
 #include "store.h"
 #include "uart.h"
+#include "watch.h"
 
 #define UART0 0x09000000UL                  /* PL011 */
 enum { UART_DR = 0x00, UART_FR = 0x18, UART_LCRH = 0x2c, UART_CR = 0x30 };
@@ -45,12 +46,14 @@ void kmain(unsigned boot_el) {
     input_init();
     net_start();
     shell_init();
+    watch_start();
     uart_puts("[boot] ready\n");
 
     for (;;) {
         struct input_event ev;
         net_poll();
         for (int n = 0; n < 64 && input_poll(&ev); n++) shell_event(&ev);
+        watch_poll();
         shell_tick();
         store_tick();
         cpu_idle();

@@ -33,6 +33,13 @@ jobs:
         env:
           SHOTS: build/screenshots
 
+      - name: Talk to WatchOS
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/bcroner/BriansSoftwareWatchOS.git ../BriansSoftwareWatchOS
+          make watch-test
+        env:
+          SHOTS: build/screenshots
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

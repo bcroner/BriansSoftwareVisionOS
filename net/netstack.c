@@ -29,6 +29,9 @@ static uint64_t deadline, retry_at, retry_ms;
 static char request[URL_MAX + 256], *rx;
 static int request_len, rx_len, rx_truncated;
 
+static uint16_t listen_port;
+static void (*listener)(const struct net_peer *from, const char *data, int len);
+
 /* ---- Link to BriansSoftwareNet ------------------------------------------ */
 
 static int nic_recv(void *out, uint32_t cap) {
@@ -72,11 +75,11 @@ static uint16_t fold(uint32_t s) {
 }
 
 /* The segment is already at tx + 34; add its checksum and the headers. */
-static void send_ip(uint32_t dst, int proto, int seg_len) {
+static void send_ip_via(const uint8_t *mac, uint32_t dst, int proto, int seg_len) {
     static uint16_t ident;
     const bs_net_config_t *c = bs_net_get_config();
     uint8_t *ip = tx + 14, *seg = tx + 34;
-    memcpy(tx, hop_mac, 6);
+    memcpy(tx, mac, 6);
     memcpy(tx + 6, c->mac, 6);
     put16(tx + 12, 0x0800);
     memset(ip, 0, 20);
@@ -95,6 +98,7 @@ static void send_ip(uint32_t dst, int proto, int seg_len) {
     put16(ck, v ? v : 0xffff);
     virtio_net_send(tx, (uint32_t)(34 + seg_len));
 }
+static void send_ip(uint32_t dst, int proto, int seg_len) { send_ip_via(hop_mac, dst, proto, seg_len); }
 
 static void send_arp(uint32_t ip) {
     const bs_net_config_t *c = bs_net_get_config();
@@ -146,6 +150,27 @@ static void send_tcp(int flags, uint32_t seq, const char *data, int len) {
     if (flags & T_SYN) { t[20] = 2; t[21] = 4; put16(t + 22, MSS); }
     if (len) memcpy(t + hl, data, (size_t)len);
     send_ip(remote_ip, 6, hl + len);
+}
+
+/* ---- Datagrams ---------------------------------------------------------- */
+
+void net_listen(uint16_t port, void (*fn)(const struct net_peer *, const char *, int)) {
+    listen_port = port;
+    listener = fn;
+}
+
+void net_udp_send(const struct net_peer *to, uint16_t from_port, const char *data, int len) {
+    uint8_t *u = tx + 34;
+    if (!up || len < 0 || len > 1400) return;
+    put16(u, from_port); put16(u + 2, to->port); put16(u + 4, (uint32_t)(8 + len));
+    memcpy(u + 8, data, (size_t)len);
+    send_ip_via(to->mac, to->ip, 17, 8 + len);
+}
+
+uint32_t net_random(void) {
+    uint64_t ticks;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(ticks));
+    return (mmio_r32(0x09010000UL) * 2654435761u) ^ ((uint32_t)ticks * 1103515245u);     /* RTC and counter */
 }
 
 /* ---- Fetch state machine ------------------------------------------------ */
@@ -327,12 +352,24 @@ static void on_frame(int n) {
     const uint8_t *ip = frame + 14;
     int hl = (ip[0] & 15) * 4, total = (int)get16(ip + 2);
     if (ip[0] >> 4 != 4 || hl < 20 || total > n - 14 || total < hl) return;
-    if (get32(ip + 16) != c->local_ip || (get16(ip + 6) & 0x3fff)) return;  /* fragments */
+    uint32_t dst = get32(ip + 16), broadcast = c->local_ip | 0xff;
+    if (dst != c->local_ip && dst != 0xffffffffu && dst != broadcast) return;
+    if (get16(ip + 6) & 0x3fff) return;                                     /* fragments */
     if (fold(sum16(0, ip, hl))) return;
     const uint8_t *seg = ip + hl;
     int len = total - hl;
     uint32_t src = get32(ip + 12);
     if (ip[9] == 17 && len >= 8) {
+        int ulen = (int)get16(seg + 4);
+        if (ulen < 8 || ulen > len) return;
+        if (get16(seg + 6) && fold(sum16(sum16((uint32_t)(17 + ulen), ip + 12, 8), seg, ulen))) return;
+        len = ulen;
+        if (listener && get16(seg + 2) == listen_port) {
+            struct net_peer from = { src, (uint16_t)get16(seg), { 0 } };
+            memcpy(from.mac, frame + 6, 6);
+            listener(&from, (const char *)seg + 8, len - 8);
+            return;
+        }
         if (src == c->dns_ip && get16(seg) == 53 && get16(seg + 2) == dns_port) on_dns(seg + 8, len - 8);
     } else if (ip[9] == 6 && len >= 20 && src == remote_ip) {
         if (fold(sum16(sum16((uint32_t)(6 + len), ip + 12, 8), seg, len))) return;
