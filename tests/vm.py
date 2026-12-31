@@ -117,7 +117,7 @@ class VM:
             shutil.copy(ppm, path)
         return w, h, px
 
-    def settle(self, timeout=60):
+    def settle(self, timeout=60, still=2.5):
         """Wait until the picture stops changing, and return it."""
         # Opening a window can hold the picture still for 1.5 s on a busy machine.
         last, since, end = None, 0, time.time() + timeout
@@ -125,7 +125,7 @@ class VM:
             now = self.screenshot()
             if now != last:
                 last, since = now, time.time()
-            elif time.time() - since > 2.5:
+            elif time.time() - since > still:
                 return now
             time.sleep(0.25)
         raise AssertionError("the picture never settled")

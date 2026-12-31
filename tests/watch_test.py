@@ -125,7 +125,8 @@ def main():
         watch.serial("b")                   # Home
         time.sleep(6)                       # the banner goes away
         vision.serial("6")
-        vision.settle()
+        time.sleep(2)
+        vision.settle(still=0.4)            # the workout's clock ticks every second
         shot(vision, "watch")
         watch.serial("b")
         time.sleep(0.6)
