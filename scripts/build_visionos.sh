@@ -1,23 +1,14 @@
 #!/usr/bin/env bash
+# Build build/bvisionos.elf and build/bvisionos.bin. Uses a BriansSoftwareNet
+# checkout next to this one if there is one, and the submodule otherwise.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-mkdir -p build
-SHARED_DIR="deps/BriansSoftwareNet"
-if [ -d "../BriansSoftwareNet/src" ]; then
-    SHARED_DIR="../BriansSoftwareNet"
+net=deps/BriansSoftwareNet
+if [ -d ../BriansSoftwareNet/src ]; then
+    net=../BriansSoftwareNet
+elif [ ! -f "$net/src/bs_net.c" ]; then
+    git submodule update --init
 fi
-
-aarch64-elf-gcc -ffreestanding -fno-builtin -nostdlib \
-    -Wl,--no-warn-rwx-segments \
-    -Ikernel -I"$SHARED_DIR/include" \
-    -T kernel/linker.ld \
-    kernel/boot.S kernel/kernel.c \
-    "$SHARED_DIR/drivers/ramfb.c" \
-    "$SHARED_DIR/drivers/virtio_kbd.c" \
-    "$SHARED_DIR/drivers/virtio_net.c" \
-    "$SHARED_DIR/src/bs_net.c" \
-    ui/vision_shell.c \
-    -o build/bvisionos.elf
-
-aarch64-elf-objcopy -O binary build/bvisionos.elf build/bvisionos.bin
-echo "Built build/bvisionos.elf and build/bvisionos.bin"
+make NET="$net" "$@"
+echo "Built build/bvisionos.elf and build/bvisionos.bin with $net"

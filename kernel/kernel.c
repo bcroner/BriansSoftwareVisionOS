@@ -1,72 +1,58 @@
-#include <stdint.h>
-#include "ramfb.h"
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+#include "kernel.h"
+#include "input.h"
+#include "netstack.h"
+#include "shell.h"
+#include "store.h"
 #include "uart.h"
-#include "virtio_kbd.h"
-#include "virtio_net.h"
-#include "bs_net.h"
 
-#define UART0_DR     ((volatile uint32_t *)0x09000000ULL)
-#define UART0_FR     ((volatile uint32_t *)0x09000018ULL)
-#define UART0_CR     ((volatile uint32_t *)0x09000030ULL)
-#define UART_FR_RXFE (1u << 4)
+#define UART0 0x09000000UL                  /* PL011 */
+enum { UART_DR = 0x00, UART_FR = 0x18, UART_LCRH = 0x2c, UART_CR = 0x30 };
 
-extern void vision_shell_init(void);
-extern void vision_shell_handle_key(char key);
-extern void vision_shell_render_frame(uint32_t tick);
-
-void uart_init(void) {
-    *UART0_CR = 0x0u;
-    *UART0_CR = (1u << 0) | (1u << 8) | (1u << 9);
+static void uart_init(void) {
+    mmio_w32(UART0 + UART_CR, 0);
+    mmio_w32(UART0 + UART_LCRH, 3u << 5 | 1u << 4);         /* 8 bits, FIFOs on */
+    mmio_w32(UART0 + UART_CR, 1u << 0 | 1u << 8 | 1u << 9);
 }
-
 void uart_putc(char c) {
-    if (c == '\n') *UART0_DR = '\r';
-    *UART0_DR = (uint32_t)c;
+    if (c == '\n') uart_putc('\r');
+    while (mmio_r32(UART0 + UART_FR) & 1u << 5) {}          /* transmit FIFO full */
+    mmio_w32(UART0 + UART_DR, (uint8_t)c);
 }
-
-void uart_puts(const char *s) {
-    while (*s) uart_putc(*s++);
-}
-
+void uart_puts(const char *s) { while (*s) uart_putc(*s++); }
 int uart_getc_nonblocking(void) {
-    if (*UART0_FR & UART_FR_RXFE) return -1;
-    return (int)(*UART0_DR & 0xFFu);
+    if (mmio_r32(UART0 + UART_FR) & 1u << 4) return -1;
+    return (int)(mmio_r32(UART0 + UART_DR) & 0xff);
 }
 
-void kmain(void) {
+void *kalloc(size_t bytes) {
+    extern char _heap_start[];
+    static uintptr_t next;
+    if (!next) next = (uintptr_t)_heap_start;
+    uintptr_t p = (next + 63) & ~(uintptr_t)63;
+    if (p + bytes > RAM_BASE + RAM_SIZE) panic("out of memory");
+    next = p + bytes;
+    return (void *)p;
+}
+
+void kmain(unsigned boot_el) {
+    psci_set_boot_el(boot_el);
     uart_init();
-    uart_puts("\n[BriansSoftwareVisionOS v0.1.0] Booting Spatial ARM64 Compositor...\n");
+    uart_puts("\n[BriansSoftwareVisionOS v" BV_VERSION "] Booting Spatial ARM64 Compositor...\n");
+    mmu_init();
+    timer_init();
+    store_init();
+    input_init();
+    net_start();
+    shell_init();
+    uart_puts("[boot] ready\n");
 
-    ramfb_init();
-    virtio_kbd_init();
-    if (virtio_net_init() == 0) {
-        bs_net_nic_ops_t ops = {
-            .send_frame = virtio_net_send,
-            .recv_frame = virtio_net_recv,
-            .get_mac    = virtio_net_get_mac,
-            .log        = uart_puts
-        };
-        bs_net_init(&ops);
-    }
-
-    vision_shell_init();
-    vision_shell_render_frame(0);
-
-    uint32_t tick = 0;
-    while (1) {
-        bs_net_poll();
-        int ch = virtio_kbd_poll_key();
-        if (ch < 0) ch = uart_getc_nonblocking();
-
-        if (ch >= 0) {
-            if (ch == 'q' || ch == 'Q') {
-                uart_puts("\n[VisionOS] Shutting down...\n");
-                break;
-            }
-            vision_shell_handle_key((char)ch);
-            vision_shell_render_frame(tick);
-        }
-        for (volatile int d = 0; d < 20000; d++) {}
-        tick++;
+    for (;;) {
+        struct input_event ev;
+        net_poll();
+        for (int n = 0; n < 64 && input_poll(&ev); n++) shell_event(&ev);
+        shell_tick();
+        store_tick();
+        cpu_idle();
     }
 }

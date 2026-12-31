@@ -10,6 +10,7 @@ on:
 jobs:
   build-and-boot:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,27 +20,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm
+          pip install --user --break-system-packages pillow
 
       - name: Build BriansSoftwareVisionOS
-        run: |
-          mkdir -p build
-          aarch64-linux-gnu-gcc -ffreestanding -fno-builtin -nostdlib \
-            -Wl,--no-warn-rwx-segments \
-            -Ikernel -Ideps/BriansSoftwareNet/include \
-            -T kernel/linker.ld \
-            kernel/boot.S kernel/kernel.c \
-            deps/BriansSoftwareNet/drivers/ramfb.c \
-            deps/BriansSoftwareNet/drivers/virtio_kbd.c \
-            deps/BriansSoftwareNet/drivers/virtio_net.c \
-            deps/BriansSoftwareNet/src/bs_net.c \
-            ui/vision_shell.c \
-            -o build/bvisionos.elf
+        run: ./scripts/build_visionos.sh
 
-      - name: Headless QEMU Boot & DHCP Smoke Test
-        run: |
-          timeout 8s qemu-system-aarch64 -M virt -cpu cortex-a53 -m 128M \
-            -nographic \
-            -netdev user,id=net0 -device virtio-net-device,netdev=net0 \
-            -kernel build/bvisionos.elf | tee boot.log || true
-          grep -q "BriansSoftwareVisionOS v0.1.0" boot.log
-          grep -q "DHCP bound IP: 10.0.2.15" boot.log
+      - name: Unit Tests
+        run: make unit
+
+      - name: QEMU Boot Tests
+        run: python3 tests/boot_test.py
+        env:
+          SHOTS: build/screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bvisionos
+          path: |
+            build/bvisionos.elf
+            build/bvisionos.bin
+            build/screenshots

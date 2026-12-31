@@ -1,5 +1,6 @@
 build/
 *.elf
-*.bin
 *.o
+*.img
+__pycache__/
 .DS_Store
